@@ -13,5 +13,11 @@ services:
         value: 10000
       - key: STORAGE_MODE
         value: local
+      - key: REQUIRE_SIGNED_STREAMS
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: STREAM_TOKEN_SECRET
+        generateValue: true
       - key: OWNER_API_SECRET
         generateValue: true

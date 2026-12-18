@@ -2,34 +2,71 @@ import { Router, Request, Response } from 'express';
 import { storageService } from '../services/storageService';
 import { songDatabase } from '../services/songDatabase';
 import { analyticsService } from '../services/analyticsService';
+import { signStreamToken, verifyStreamToken } from '../services/securityService';
+import { requireAuth, optionalAuth, AuthenticatedRequest } from '../middleware/authMiddleware';
 
 export const streamRouter = Router();
 
+function enforceStreamSignature(req: Request, res: Response, songId: string): boolean {
+  const token = String(req.query.token || '').trim();
+  const requireSigned = process.env.REQUIRE_SIGNED_STREAMS === 'true';
+
+  if (token) {
+    const check = verifyStreamToken(token, songId);
+    if (!check.valid) {
+      res.status(403).json({ error: 'Stream URL token expired or tampered' });
+      return false;
+    }
+    return true;
+  }
+
+  if (requireSigned) {
+    res.status(403).json({ error: 'Signed expiring stream token required' });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * GET /api/stream/sign/:songId
+ * Issues HMAC-SHA256 expiring stream URL token (15 minutes TTL) bound to user session.
+ */
+streamRouter.get('/sign/:songId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const songId = String(req.params.songId || '').trim();
+  if (!songId) {
+    return res.status(400).json({ error: 'songId required' });
+  }
+  const ttlSec = 900;
+  const token = signStreamToken(songId, req.auth!.sub, ttlSec);
+  return res.json({
+    songId,
+    token,
+    expiresInSec: ttlSec,
+    signedStreamPath: `/api/stream/${encodeURIComponent(songId)}?token=${encodeURIComponent(token)}`,
+    signedHlsPath: `/api/stream/hls/${encodeURIComponent(songId)}/playlist.m3u8?token=${encodeURIComponent(token)}`,
+  });
+});
+
 /**
  * High-Performance Byte-Range Audio Streaming Endpoint (HTTP 206 Partial Content)
- * Enables:
- * - 0ms instant scrub and seek
- * - Fast initial chunk delivery (Spotify / Apple Music style)
- * - Immutable client-side audio caching
  */
-streamRouter.get('/:songId', async (req: Request, res: Response) => {
+streamRouter.get('/:songId', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const { songId } = req.params;
-    const song = songDatabase.getById(songId);
+    if (!enforceStreamSignature(req, res, songId)) return;
 
+    const song = songDatabase.getById(songId);
     if (!song) {
       return res.status(404).json({ error: 'Song not found in Wavelet Cloud' });
     }
 
-    // Track analytics play event asynchronously
-    const userId = (req.headers['x-user-id'] as string) || req.ip || 'anonymous';
+    const userId = req.auth?.sub || (req.headers['x-user-id'] as string) || req.ip || 'anonymous';
     analyticsService.recordStreamStart(songId, userId);
 
     const rangeHeader = req.headers.range;
     const fileKey = song.storageKey || `audio/${songId}.mp3`;
 
     if (!rangeHeader) {
-      // Direct whole-file request
       const fileData = await storageService.getFileStream(fileKey);
       if (!fileData) {
         return res.status(404).json({ error: 'Audio file asset not found on storage backend' });
@@ -39,13 +76,11 @@ streamRouter.get('/:songId', async (req: Request, res: Response) => {
         'Content-Type': fileData.contentType,
         'Content-Length': fileData.totalSize,
         'Accept-Ranges': 'bytes',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'private, max-age=900',
       });
       return fileData.stream.pipe(res);
     }
 
-    // Parse Range Header (e.g., "bytes=0-1048576" or "bytes=1048576-")
-    // Retrieve total file size first
     const probe = await storageService.getFileStream(fileKey);
     if (!probe) {
       return res.status(404).json({ error: 'Audio asset not found' });
@@ -54,9 +89,8 @@ streamRouter.get('/:songId', async (req: Request, res: Response) => {
     const totalSize = probe.totalSize;
     const parts = rangeHeader.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10);
-    // Default chunk size is 1MB if end is not specified, preventing heavy buffer over-allocation
-    const defaultChunk = 1024 * 1024; // 1 MB
-    let end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + defaultChunk - 1, totalSize - 1);
+    const defaultChunk = 1024 * 1024;
+    const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + defaultChunk - 1, totalSize - 1);
 
     if (start >= totalSize || end >= totalSize) {
       res.setHeader('Content-Range', `bytes */${totalSize}`);
@@ -73,7 +107,7 @@ streamRouter.get('/:songId', async (req: Request, res: Response) => {
       'Accept-Ranges': 'bytes',
       'Content-Length': fileChunk.contentLength,
       'Content-Type': fileChunk.contentType,
-      'Cache-Control': 'public, max-age=604800, immutable',
+      'Cache-Control': 'private, max-age=900',
     });
 
     fileChunk.stream.pipe(res);
@@ -85,15 +119,12 @@ streamRouter.get('/:songId', async (req: Request, res: Response) => {
   }
 });
 
-/**
- * HLS (HTTP Live Streaming) Master Playlist Route
- * Serves m3u8 playlist with adaptive bitrate tracks
- */
 streamRouter.get('/hls/:songId/playlist.m3u8', async (req: Request, res: Response) => {
   try {
     const { songId } = req.params;
-    const playlistKey = `hls/${songId}/playlist.m3u8`;
+    if (!enforceStreamSignature(req, res, songId)) return;
 
+    const playlistKey = `hls/${songId}/playlist.m3u8`;
     const file = await storageService.getFileStream(playlistKey);
     if (!file) {
       return res.status(404).json({ error: 'HLS playlist not found for this track' });
@@ -110,14 +141,12 @@ streamRouter.get('/hls/:songId/playlist.m3u8', async (req: Request, res: Respons
   }
 });
 
-/**
- * HLS Audio Segment Delivery Route (.aac / .ts chunks)
- */
 streamRouter.get('/hls/:songId/:segment', async (req: Request, res: Response) => {
   try {
     const { songId, segment } = req.params;
-    const segmentKey = `hls/${songId}/${segment}`;
+    if (!enforceStreamSignature(req, res, songId)) return;
 
+    const segmentKey = `hls/${songId}/${segment}`;
     const file = await storageService.getFileStream(segmentKey);
     if (!file) {
       return res.status(404).json({ error: 'HLS Segment chunk not found' });
@@ -126,7 +155,7 @@ streamRouter.get('/hls/:songId/:segment', async (req: Request, res: Response) =>
     res.writeHead(200, {
       'Content-Type': segment.endsWith('.aac') ? 'audio/aac' : 'video/MP2T',
       'Content-Length': file.totalSize,
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Cache-Control': 'private, max-age=900',
     });
     file.stream.pipe(res);
   } catch (err) {

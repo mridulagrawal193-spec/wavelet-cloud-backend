@@ -19,41 +19,62 @@ exports.lyricsRouter.get('/', async (req, res) => {
     if (lyricsCache.has(cacheKey)) {
         return res.json(lyricsCache.get(cacheKey));
     }
+    const cleanTitle = String(track_name)
+        .replace(/\s*\(From\s+["'][^"']+["']\)/gi, '')
+        .replace(/\s*\[.*?\]/g, '')
+        .trim();
+    const primaryArtist = String(artist_name || '').split(/[,&/]|feat\.|ft\./i)[0].trim();
     try {
-        // 1. Check LRCLIB
+        // 1. Check LRCLIB direct
         const queryParams = new URLSearchParams({
-            track_name: String(track_name),
-            artist_name: String(artist_name || ''),
+            track_name: cleanTitle,
+            artist_name: primaryArtist,
         });
         if (duration) {
-            queryParams.set('duration', String(duration));
+            queryParams.set('duration', String(Math.round(Number(duration))));
         }
         const resp = await fetch(`${config_1.config.lyrics.lrclibApiUrl}/get?${queryParams.toString()}`);
         if (resp.ok) {
             const data = await resp.json();
-            const result = {
-                source: 'LRCLIB',
-                syncedLyrics: data.syncedLyrics || null,
-                plainLyrics: data.plainLyrics || null,
-                duration: data.duration,
-            };
-            lyricsCache.set(cacheKey, result);
-            return res.json(result);
+            if (data?.syncedLyrics || data?.plainLyrics) {
+                const result = {
+                    source: 'LRCLIB',
+                    syncedLyrics: data.syncedLyrics || null,
+                    plainLyrics: data.plainLyrics || null,
+                    duration: data.duration,
+                };
+                lyricsCache.set(cacheKey, result);
+                return res.json(result);
+            }
+        }
+        // 2. LRCLIB search fallback
+        const searchResp = await fetch(`${config_1.config.lyrics.lrclibApiUrl}/search?q=${encodeURIComponent(`${cleanTitle} ${primaryArtist}`.trim())}`);
+        if (searchResp.ok) {
+            const hits = await searchResp.json();
+            if (Array.isArray(hits) && hits.length > 0) {
+                const nt = cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+                const match = hits.find((r) => (r.trackName || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(nt) && r.syncedLyrics) ||
+                    hits.find((r) => (r.trackName || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes(nt) && r.plainLyrics);
+                if (match) {
+                    const result = {
+                        source: 'LRCLIB-Search',
+                        syncedLyrics: match.syncedLyrics || null,
+                        plainLyrics: match.plainLyrics || null,
+                        duration: match.duration,
+                    };
+                    lyricsCache.set(cacheKey, result);
+                    return res.json(result);
+                }
+            }
         }
     }
     catch (e) {
         console.warn('LRCLIB upstream error:', e);
     }
-    // 2. Demo Fallback with timestamped karaoke lines
-    const fallback = {
-        source: 'Wavelet-SmartSync',
-        syncedLyrics: `[00:01.00] 🎵 Playing ${track_name}
-[00:06.50] Feel the rhythm flowing through your mind
-[00:12.00] High-fidelity sound on Wavelet
-[00:18.00] Every beat perfectly synchronized
-[00:24.00] Enjoy the lossless acoustic journey`,
-        plainLyrics: `Playing ${track_name}\nFeel the rhythm flowing through your mind\nHigh-fidelity sound on Wavelet\nEvery beat perfectly synchronized\nEnjoy the lossless acoustic journey`,
-    };
-    lyricsCache.set(cacheKey, fallback);
-    return res.json(fallback);
+    return res.status(404).json({
+        source: 'none',
+        syncedLyrics: null,
+        plainLyrics: null,
+        message: 'Lyrics not available yet for this track',
+    });
 });

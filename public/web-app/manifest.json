@@ -1,0 +1,27 @@
+{
+  "short_name": "Wavelet",
+  "name": "Wavelet Music",
+  "description": "Stream Hindi, Punjabi, Devotional, Regional, and English songs with live synced lyrics.",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ],
+  "start_url": "/app/",
+  "background_color": "#000000",
+  "theme_color": "#0284C7",
+  "display": "standalone",
+  "orientation": "portrait"
+}
