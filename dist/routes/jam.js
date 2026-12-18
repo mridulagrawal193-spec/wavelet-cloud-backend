@@ -12,11 +12,22 @@ function getActiveRoomsMap() {
 function getClosedRoomsMap() {
     return persistentDb_1.persistentDb.getClosedJamRooms();
 }
+function getVibeSpeed(vibe) {
+    if (vibe === 'slowed')
+        return 0.85;
+    if (vibe === 'lofi')
+        return 0.92;
+    if (vibe === 'acoustic')
+        return 0.96;
+    return 1.0;
+}
 function getProjectedRoom(room) {
     const now = Date.now();
-    const elapsed = room.isPlaying ? Math.max(0, now - room.lastUpdated) : 0;
+    const rate = getVibeSpeed(room.vibe);
+    const elapsed = room.isPlaying ? Math.max(0, now - room.lastUpdated) * rate : 0;
     return {
         ...room,
+        vibe: room.vibe || 'orig',
         positionMs: Math.max(0, Math.round((room.positionMs || 0) + elapsed)),
         serverTime: now,
     };
@@ -44,7 +55,7 @@ if (typeof cleanupInterval.unref === 'function') {
  * Create a new persistent Jam room
  */
 exports.jamRouter.post('/create', (req, res) => {
-    const { hostId, hostName, avatar, track, positionMs, isPlaying, roomCode: requestedCode } = req.body || {};
+    const { hostId, hostName, avatar, track, positionMs, isPlaying, vibe, roomCode: requestedCode } = req.body || {};
     const active = getActiveRoomsMap();
     const resolvedHostId = (req.auth?.sub && !req.auth.sub.startsWith('usr_guest_'))
         ? req.auth.sub
@@ -78,6 +89,7 @@ exports.jamRouter.post('/create', (req, res) => {
         currentTrack: track || null,
         positionMs: Math.max(0, Number(positionMs) || 0),
         isPlaying: Boolean(isPlaying),
+        vibe: typeof vibe === 'string' && vibe ? vibe.slice(0, 20) : 'orig',
         liveReactions: [],
         sharedQueue: track ? [track] : [],
     };
@@ -164,14 +176,14 @@ exports.jamRouter.get('/room/:roomCode', (req, res) => {
  * Host syncs playback position, current track, or pause/play state (Host-verified).
  */
 exports.jamRouter.post('/sync', (req, res) => {
-    const { roomCode, hostId, track, positionMs, isPlaying, reaction, seq, epoch } = req.body || {};
+    const { roomCode, hostId, track, positionMs, isPlaying, vibe, reaction, seq, epoch } = req.body || {};
     const cleanCode = String(roomCode || '').trim();
     const room = getActiveRoomsMap()[cleanCode];
     if (!room || room.closed) {
         return res.status(404).json({ success: false, closed: true, error: 'Room not found' });
     }
     const callerId = String(hostId || req.auth?.sub || '').trim();
-    const isStateControlAttempt = track !== undefined || positionMs !== undefined || isPlaying !== undefined;
+    const isStateControlAttempt = track !== undefined || positionMs !== undefined || isPlaying !== undefined || vibe !== undefined;
     if (isStateControlAttempt && (!callerId || callerId !== room.hostId)) {
         return res.status(403).json({
             success: false,
@@ -198,6 +210,9 @@ exports.jamRouter.post('/sync', (req, res) => {
         }
         if (isPlaying !== undefined) {
             room.isPlaying = Boolean(isPlaying);
+        }
+        if (typeof vibe === 'string' && vibe.trim()) {
+            room.vibe = vibe.trim().slice(0, 20);
         }
     }
     if (reaction) {
