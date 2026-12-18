@@ -55,7 +55,9 @@ exports.communityRouter.post('/comments/:trackId', authMiddleware_1.requireAuth,
         authorName: user?.displayName || 'Wavelet Listener',
         text: sanitized,
         moodTag: String(moodTag || 'Vibe').replace(/[<>]/g, '').slice(0, 28),
-        lyricTimeMs: typeof lyricTimeMs === 'number' && lyricTimeMs >= 0 ? Math.round(lyricTimeMs) : undefined,
+        lyricTimeMs: typeof lyricTimeMs === 'number' && Number.isFinite(lyricTimeMs) && lyricTimeMs >= 0 && lyricTimeMs <= 3600000
+            ? Math.round(lyricTimeMs)
+            : undefined,
         likedByUserIds: [],
         createdAt: Date.now(),
     };
