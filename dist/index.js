@@ -113,7 +113,7 @@ app.get('/install', (req, res) => {
 <body>
   <div class="card">
     <div class="badge">${isIOS ? 'iPhone / iPad Detected' : 'Android / Desktop Detected'}</div>
-    <h1>Wavelet Music v4.1.0</h1>
+    <h1>Wavelet Music v4.2.0</h1>
     <p>Lossless streaming, live Hinglish & Original script lyrics, Wavelet Jam, and Smart Mixes.</p>
     ${hasWebApp
         ? `<a class="btn" href="/app/">Open Wavelet Web App (iPhone & Browser)</a>`
@@ -126,7 +126,7 @@ app.get('/install', (req, res) => {
     </div>
     <div class="box">
       <strong>For Android Users:</strong><br/>
-      Install from Google Play or open the shared <code>Wavelet-v4.1.0-Update.apk</code> file.
+      Install from Google Play or open the shared <code>Wavelet-v4.2.0-Update.apk</code> file.
     </div>
     <div class="links">
       <a href="/privacy">Privacy Policy</a> •
@@ -184,7 +184,7 @@ app.get('/api/health', (_req, res) => {
     res.json({
         status: 'ok',
         service: 'Wavelet Cloud Streaming Engine',
-        version: '4.1.0',
+        version: '4.2.0',
         uptime: process.uptime(),
         storageMode: config_1.config.storage.mode,
         timestamp: new Date().toISOString(),
